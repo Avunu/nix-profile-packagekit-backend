@@ -14,7 +14,7 @@ let
 
   # Python backend as a proper Python application
   pythonBackend = python3.pkgs.buildPythonApplication {
-    pname = "packagekit-nix-profile-backend";
+    pname = "packagekit-backend-nix-profile";
     version = "1.0.0";
     pyproject = true;
 
@@ -67,7 +67,7 @@ let
       ${stdenv.cc}/bin/cc -shared -fPIC \
         $(pkg-config --cflags glib-2.0 packagekit-glib2) \
         -I${packagekitSrc}/src \
-        -I${packagekitSrc}/lib/packagekit-glib2 \
+        -I$(pkg-config --variable=includedir packagekit-glib2)/packagekit/packagekit-glib2 \
         -DPK_COMPILATION \
         -DG_LOG_DOMAIN=\"PackageKit-Backend-nix-profile\" \
         -o libpk_backend_nix-profile.so \
