@@ -11,7 +11,7 @@ These tests verify the complete integration workflow:
 
 Requirements:
 - These tests require a NixOS or nix-installed system with the devshell active
-- All required tools are provided by the devshell: appstreamcli, pkcon, nix, nix-search
+- All required tools are provided by the devshell: appstreamcli, pkgcli, nix, nix-search
 - Tests requiring package installation/removal will prompt for authentication via polkit
 - Tests should be run as a regular user (not root)
 
@@ -79,7 +79,7 @@ def run_command_with_auth(cmd: list[str], timeout: int = 300) -> tuple[int, str,
 	Run a command that may require authentication.
 
 	This runs the command and allows it to interact with the terminal for
-	polkit authentication prompts. Use for pkcon install/remove operations.
+	polkit authentication prompts. Use for pkgcli install/remove operations.
 	"""
 	try:
 		# Don't capture output so user can see and respond to auth prompts
@@ -156,7 +156,7 @@ def check_required_tools():
 
 	tools = {
 		"appstreamcli": "appstream package",
-		"pkcon": "packagekit package",
+		"pkgcli": "packagekit package",
 		"nix": "nix package manager",
 		"nix-search": "diamondburned/nix-search package",
 	}
@@ -429,43 +429,43 @@ class TestVersionSchemaConsistency:
 class TestPackageKitIntegration:
 	"""Tests for PackageKit integration."""
 
-	def test_pkcon_backend_details(self):
-		"""Test that pkcon shows nix-profile as the backend."""
-		rc, stdout, stderr = run_command(["pkcon", "backend-details"])
+	def test_pkgcli_backend(self):
+		"""Test that pkgcli shows nix-profile as the backend."""
+		rc, stdout, stderr = run_command(["pkgcli", "--no-color", "backend"])
 
-		assert rc == 0, f"pkcon backend-details failed: {stderr}"
+		assert rc == 0, f"pkgcli backend failed: {stderr}"
 		assert "nix-profile" in stdout.lower() or "nix" in stdout.lower(), (
 			f"nix-profile backend not detected in:\n{stdout}"
 		)
 
-	def test_pkcon_get_packages_installed(self):
-		"""Test that pkcon can list installed packages."""
-		rc, _stdout, stderr = run_command(["pkcon", "get-packages", "--filter=installed"])
+	def test_pkgcli_list_installed(self):
+		"""Test that pkgcli can list installed packages."""
+		rc, _stdout, stderr = run_command(["pkgcli", "--no-color", "--filter=installed", "list"])
 
 		# Should succeed even if no packages installed
-		assert rc == 0, f"pkcon get-packages failed: {stderr}"
+		assert rc == 0, f"pkgcli list failed: {stderr}"
 
-	def test_pkcon_search_name(self, test_package):
-		"""Test that pkcon can search for packages by name."""
-		rc, _stdout, stderr = run_command(["pkcon", "search", "name", test_package])
+	def test_pkgcli_search_name(self, test_package):
+		"""Test that pkgcli can search for packages by name."""
+		rc, _stdout, stderr = run_command(["pkgcli", "search", "name", test_package])
 
 		# Search should succeed
-		assert rc == 0, f"pkcon search failed: {stderr}"
+		assert rc == 0, f"pkgcli search failed: {stderr}"
 
-	def test_pkcon_resolve(self, test_package):
-		"""Test that pkcon can resolve package names."""
-		rc, _stdout, stderr = run_command(["pkcon", "resolve", test_package])
+	def test_pkgcli_resolve(self, test_package):
+		"""Test that pkgcli can resolve package names."""
+		rc, _stdout, stderr = run_command(["pkgcli", "resolve", test_package])
 
 		# Resolve should succeed
-		assert rc == 0, f"pkcon resolve failed: {stderr}"
+		assert rc == 0, f"pkgcli resolve failed: {stderr}"
 
-	def test_pkcon_get_details(self, test_package):
-		"""Test that pkcon can get package details."""
-		rc, _stdout, stderr = run_command(["pkcon", "get-details", test_package])
+	def test_pkgcli_show(self, test_package):
+		"""Test that pkgcli can get package details."""
+		rc, _stdout, stderr = run_command(["pkgcli", "show", test_package])
 
 		# Should succeed (or return not-found which is ok)
-		# pkcon returns 5 for "package not found" which is acceptable
-		assert rc in [0, 5], f"pkcon get-details failed unexpectedly: {stderr}"
+		# pkgcli returns 4 for "package not found" which is acceptable
+		assert rc in [0, 4], f"pkgcli show failed unexpectedly: {stderr}"
 
 
 # =============================================================================
@@ -505,10 +505,10 @@ class TestE2EIntegration:
 		Test the complete package lifecycle:
 		1. Get package info from nix-search
 		2. Verify appstream data is valid
-		3. Install package via pkcon
+		3. Install package via pkgcli
 		4. Verify it appears in installed list
 		5. Verify version consistency
-		6. Uninstall package via pkcon
+		6. Uninstall package via pkgcli
 		7. Verify it's removed from installed list
 		"""
 		print(f"\n{'=' * 60}")
@@ -551,13 +551,13 @@ class TestE2EIntegration:
 		else:
 			print("  Package not installed, proceeding with installation...")
 
-			# Step 4: Install via pkcon (may prompt for authentication)
-			print("\n[Step 4] Installing package via pkcon...")
+			# Step 4: Install via pkgcli (may prompt for authentication)
+			print("\n[Step 4] Installing package via pkgcli...")
 			print(">>> You may be prompted for authentication via polkit")
 
 			# Use interactive mode to allow polkit auth prompts
 			rc = run_command_with_auth(
-				["pkcon", "install", "-y", test_package],
+				["pkgcli", "-y", "install", test_package],
 				timeout=300,  # 5 minutes for installation
 			)[0]
 
@@ -567,7 +567,7 @@ class TestE2EIntegration:
 				if test_package in nix_profile_check.get_installed_packages():
 					print("  Installation succeeded (despite non-zero return code)")
 				else:
-					pytest.fail(f"pkcon install failed (rc={rc}). Make sure you authenticated correctly.")
+					pytest.fail(f"pkgcli install failed (rc={rc}). Make sure you authenticated correctly.")
 			else:
 				print("  Installation successful")
 
@@ -601,31 +601,31 @@ class TestE2EIntegration:
 			# At minimum, versions should follow similar patterns
 			assert any(c.isdigit() for c in installed_version), "Installed version has no digits"
 
-		# Step 7: Verify pkcon lists it as installed
-		print("\n[Step 7] Verifying pkcon shows package as installed...")
-		rc, stdout, stderr = run_command(["pkcon", "get-packages", "--filter=installed"])
+		# Step 7: Verify pkgcli lists it as installed
+		print("\n[Step 7] Verifying pkgcli shows package as installed...")
+		rc, stdout, stderr = run_command(["pkgcli", "--no-color", "--filter=installed", "list"])
 
-		assert rc == 0, f"pkcon get-packages failed: {stderr}"
+		assert rc == 0, f"pkgcli list failed: {stderr}"
 		# Package name should appear in output
-		# Note: output format is "package-name;version;arch;repo"
+		# Note: output format is "package-name version.arch [repo]"
 		assert test_package.lower() in stdout.lower(), (
-			f"Package {test_package} not found in pkcon installed list:\n{stdout[:500]}"
+			f"Package {test_package} not found in pkgcli installed list:\n{stdout[:500]}"
 		)
-		print("  Package confirmed in pkcon installed list")
+		print("  Package confirmed in pkgcli installed list")
 
 		# Step 8: Uninstall (only if we installed it)
 		if not was_installed:
-			print("\n[Step 8] Uninstalling package via pkcon...")
+			print("\n[Step 8] Uninstalling package via pkgcli...")
 			print(">>> You may be prompted for authentication via polkit")
 
 			rc = run_command_with_auth(
-				["pkcon", "remove", "-y", test_package],
+				["pkgcli", "-y", "remove", test_package],
 				timeout=120,
 			)[0]
 
 			if rc != 0:
 				# Try direct nix removal as fallback
-				print("  pkcon remove returned non-zero, trying direct nix removal...")
+				print("  pkgcli remove returned non-zero, trying direct nix removal...")
 				nix_rc, _nix_stdout, nix_stderr = run_command(
 					["nix", "profile", "remove", test_package],
 					timeout=120,
@@ -750,7 +750,7 @@ class TestAppStreamPackageKitCorrelation:
 			match_rate = matched / (matched + unmatched)
 			assert match_rate >= 0.5, f"AppStream-to-nixpkgs correlation too low: {match_rate:.1%}"
 
-	def test_pkcon_can_resolve_appstream_packages(self):
+	def test_pkgcli_can_resolve_appstream_packages(self):
 		"""Test that PackageKit can resolve packages from AppStream data."""
 		import xml.etree.ElementTree as ET
 
@@ -775,15 +775,15 @@ class TestAppStreamPackageKitCorrelation:
 
 			pkgname = pkgname_elem.text
 
-			# Try to resolve via pkcon
-			rc, _stdout, _stderr = run_command(["pkcon", "resolve", pkgname], timeout=30)
+			# Try to resolve via pkgcli
+			rc, _stdout, _stderr = run_command(["pkgcli", "resolve", pkgname], timeout=30)
 
 			if rc == 0:
 				resolvable += 1
 			else:
 				unresolvable += 1
 
-		print(f"\npkcon resolvable: {resolvable}, unresolvable: {unresolvable}")
+		print(f"\npkgcli resolvable: {resolvable}, unresolvable: {unresolvable}")
 
 
 # =============================================================================

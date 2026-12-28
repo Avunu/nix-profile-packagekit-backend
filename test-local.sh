@@ -115,17 +115,12 @@ main() {
         "No backend load failures in journal" \
         "! journalctl -u packagekit --since '5 minutes ago' --no-pager | grep -i 'failed to load'"
 
-    # 4. Backend Detection via pkcon
-    print_header "4. Backend Detection (pkcon)"
+    # 4. Backend Detection via pkgcli
+    print_header "4. Backend Detection (pkgcli)"
 
     test_command \
-        "pkcon backend-details shows nix-profile" \
-        "pkcon backend-details" \
-        "nix-profile"
-
-    test_command \
-        "pkcon get-backends lists nix-profile" \
-        "pkcon get-backends" \
+        "pkgcli backend shows nix-profile" \
+        "pkgcli backend" \
         "nix-profile"
 
     # 5. Backend Functionality Tests
@@ -133,15 +128,15 @@ main() {
 
     test_command \
         "List installed packages" \
-        "pkcon get-packages --filter=installed 2>&1 | head -20"
+        "pkgcli --filter=installed list"
 
     test_command \
         "Search for packages (firefox)" \
-        "pkcon search name firefox 2>&1 | head -20"
+        "pkgcli search name firefox"
 
     test_command \
         "Get package details" \
-        "pkcon get-details nix 2>&1 | head -20"
+        "pkgcli show nix"
 
     # 6. AppStream Tests
     print_header "6. AppStream Data"

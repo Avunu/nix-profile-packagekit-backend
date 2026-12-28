@@ -238,7 +238,7 @@ Using Nix (recommended):
 nix build .#sbom
 
 # View the generated SBOM
-cat result/bom.json
+cat result
 ```
 
 The SBOM includes:
@@ -247,10 +247,6 @@ The SBOM includes:
 - License information
 - Component relationships
 - Cryptographic hashes
-
-### Validating SBOM
-
-To validate the SBOM structure and integrity:
 
 ### Validating SBOM
 
@@ -265,18 +261,18 @@ For manual validation, you can use standard JSON tools:
 
 ```bash
 # Validate JSON structure
-jq empty result/bom.json
+jq empty result
 
 # Extract component information
-jq '.components[] | {name, version, type}' result/bom.json
+jq '.components[] | {name, version, type}' result
 
 # List all licenses
-jq '.components[].licenses' result/bom.json
+jq '.components[].licenses' result
 ```
 
 ### SBOM Format
 
-The SBOM follows the [CycloneDX 1.5 specification](https://cyclonedx.org/specification/overview/), which is:
+The SBOM follows the [CycloneDX specification](https://cyclonedx.org/specification/overview/), which is:
 - An OWASP standard for software bill of materials
 - Focused on security use cases and vulnerability management
 - Machine-readable JSON format
@@ -288,25 +284,11 @@ Scan for vulnerabilities:
 
 ```bash
 # Using Grype
-grype sbom:result/bom.json
+grype sbom:result
 
 # Using Trivy
-trivy sbom result/bom.json
+trivy sbom result
 ```
-
-### Legacy Python Scripts
-
-For backwards compatibility, Python scripts for basic SBOM generation are included:
-
-```bash
-# Generate basic SBOM (manual dependencies only)
-python3 generate_sbom.py
-
-# Validate generated SBOM
-python3 validate_sbom.py
-```
-
-**Note**: The Nix-native bombon approach is recommended as it provides complete and accurate dependency information directly from the Nix store.
 
 ## License
 
