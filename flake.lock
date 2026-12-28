@@ -126,16 +126,16 @@
     "packagekit-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1788986570,
-        "narHash": "sha256-okmbeM/Iv4DKKl21gDCRvMtYG/xcQ1N/rayH9YH0gN0=",
+        "lastModified": 1795205341,
+        "narHash": "sha256-nuEp7O/HLvNflnTtrvmrW+evCk5/Zadf8ShbBOR6e5w=",
         "owner": "PackageKit",
         "repo": "PackageKit",
-        "rev": "16c3c84ab4c498cefe1668314c9efc04e0c172ab",
+        "rev": "e1f9ea64ad246a581dbfde9d9672138620329903",
         "type": "github"
       },
       "original": {
         "owner": "PackageKit",
-        "ref": "v1.4.0",
+        "ref": "v1.4.1",
         "repo": "PackageKit",
         "type": "github"
       }
