@@ -27,7 +27,7 @@ def test_sbom_main_component(sbom):
 	component = sbom["metadata"]["component"]
 	assert component["name"] == "packagekit-backend-nix-profile"
 	assert component["type"] == "application"
-	assert component["licenses"][0]["license"]["id"] == "GPL-2.0-or-later"
+	assert component["licenses"] == [{"expression": "GPL-2.0-or-later"}]
 
 
 def test_sbom_components(sbom):
@@ -43,3 +43,14 @@ def test_sbom_component_refs_unique(sbom):
 	"""Test that component references are unique, as CycloneDX requires."""
 	refs = [c["bom-ref"] for c in sbom["components"]]
 	assert len(refs) == len(set(refs))
+
+
+def test_sbom_dependency_refs(sbom):
+	"""Test that every dependency reference resolves to a known component."""
+	known = {c["bom-ref"] for c in sbom["components"]}
+	known.add(sbom["metadata"]["component"]["bom-ref"])
+
+	assert sbom["dependencies"]
+	for dependency in sbom["dependencies"]:
+		assert dependency["ref"] in known
+		assert set(dependency.get("dependsOn", [])) <= known
