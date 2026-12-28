@@ -89,6 +89,8 @@ in
         ];
         script = ''
           nix-search --index --flake nixpkgs --index-path /var/cache/nix-search
+          # nix-search makes the index readable only by its owner; let users search it too
+          chmod -R a+rX /var/cache/nix-search
         '';
       };
 

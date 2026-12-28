@@ -151,10 +151,10 @@
           };
 
           # Python environment with all dependencies for development
-          pythonEnv = pkgsWithOverlay.python3.withPackages (ps: [
+          pythonEnv = pkgsWithOverlay.python315.withPackages (ps: [
             ps.pytest
             ps.tldextract
-            (ps.toPythonModule pkgsWithOverlay.packagekit)
+            pkgsWithOverlay.packagekit-backend-nix-profile.packagekitPython
           ]);
         in
         {
@@ -361,7 +361,7 @@
               (pkgsWithOverlay.writeShellScriptBin "refresh" ''
                 set -e
                 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
-                python appstream.py refresh --output ./nixpkgs-apps.json
+                python appstream.py refresh --output ./nixpkgs-apps.json --nixpkgs ${nixpkgs}
               '')
               (pkgsWithOverlay.writeShellScriptBin "refresh-from" ''
                 set -e

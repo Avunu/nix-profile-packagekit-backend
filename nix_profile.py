@@ -194,7 +194,7 @@ class NixProfile:
 
 				# Fall back to per-user profile location
 				return f"/nix/var/nix/profiles/per-user/{username}/profile"
-			except (ValueError, KeyError):
+			except ValueError, KeyError:
 				pass  # Invalid UID, fall through to other methods
 
 		# Fallback: try HOME environment variable
@@ -223,7 +223,7 @@ class NixProfile:
 		try:
 			with open(self.manifest_path) as f:
 				manifest = cast(Manifest, json.load(f))
-		except (OSError, json.JSONDecodeError):
+		except OSError, json.JSONDecodeError:
 			return None
 
 		version_num = manifest.get("version", 1)

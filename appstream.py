@@ -45,10 +45,12 @@ import argparse
 import gzip
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,6 +62,8 @@ import tldextract
 # Flathub AppStream data URLs
 FLATHUB_APPSTREAM_URL = "https://dl.flathub.org/repo/appstream/x86_64/appstream.xml.gz"
 FLATHUB_ICONS_BASE_URL = "https://dl.flathub.org/repo/appstream/x86_64/icons"
+
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 
 # Default cache directory
 DEFAULT_CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "nix-appstream"
@@ -96,6 +100,7 @@ class FlathubComponent:
 	icon_url: str | None = None
 	icon_cached: str | None = None
 	homepage: str | None = None
+	project_urls: list[str] = field(default_factory=list)  # homepage, source, bug tracker
 	developer_name: str | None = None
 	raw_xml: str = ""
 
@@ -232,6 +237,12 @@ class FlathubFetcher:
 
 		return xml_path
 
+	@staticmethod
+	def _find_untranslated(component: ET.Element, tag: str) -> ET.Element | None:
+		"""Find the untranslated (English) child element; translations may come first."""
+		elements = component.findall(tag)
+		return next((e for e in elements if not e.get(XML_LANG)), elements[0] if elements else None)
+
 	def parse_appstream(self, xml_path: Path) -> dict[str, FlathubComponent]:
 		"""
 		Parse Flathub AppStream XML into components.
@@ -249,10 +260,10 @@ class FlathubFetcher:
 		root = tree.getroot()
 
 		for component in root.findall(".//component"):
-			# Only process desktop applications
-			comp_type = component.get("type", "")
-			if comp_type != "desktop-application":
+			# Only process desktop applications ("desktop" is the legacy name for the type)
+			if component.get("type") not in ("desktop-application", "desktop"):
 				continue
+			component.set("type", "desktop-application")
 
 			# Get component ID
 			id_elem = component.find("id")
@@ -260,21 +271,22 @@ class FlathubFetcher:
 				continue
 
 			comp_id = id_elem.text
-			# Normalize ID (remove .desktop suffix if present)
-			if comp_id.endswith(".desktop"):
-				comp_id = comp_id[:-8]
+			# Normalize ID (remove .desktop suffix if present), unless the suffix is part
+			# of the app's actual ID, as in the bundle "app/org.telegram.desktop/x86_64/stable"
+			if f"/{comp_id}/" not in component.findtext("bundle", ""):
+				comp_id = comp_id.removesuffix(".desktop")
 
 			# Extract metadata
 			name_elem = component.find("name")
-			summary_elem = component.find("summary")
-			desc_elem = component.find("description")
+			summary_elem = self._find_untranslated(component, "summary")
+			desc_elem = self._find_untranslated(component, "description")
 
 			# Get description text (may have nested <p> tags)
 			description = ""
 			if desc_elem is not None:
 				desc_parts = []
 				for p in desc_elem.findall("p"):
-					if p.text:
+					if p.text and not p.get(XML_LANG):
 						desc_parts.append(p.text)
 				description = "\n\n".join(desc_parts)
 				if not description and desc_elem.text:
@@ -315,6 +327,12 @@ class FlathubFetcher:
 					homepage = url.text
 					break
 
+			project_urls = [
+				url.text
+				for url in component.findall("url")
+				if url.text and url.get("type") in ("homepage", "vcs-browser", "bugtracker")
+			]
+
 			# Get developer name
 			developer_name = None
 			dev_elem = component.find("developer_name")
@@ -335,6 +353,7 @@ class FlathubFetcher:
 				icon_url=icon_url,
 				icon_cached=icon_cached,
 				homepage=homepage,
+				project_urls=project_urls,
 				developer_name=developer_name,
 				raw_xml=raw_xml,
 			)
@@ -404,36 +423,65 @@ class FlathubFetcher:
 
 class CorrelationEngine:
 	"""
-	Correlates nixpkgs packages with Flathub components using intelligent matching.
+	Correlates nixpkgs packages with Flathub components.
 
-	Matching Strategy:
-	1. Match pname with last part of Flathub ID (e.g., firefox ↔ org.mozilla.firefox)
-	2. Match homepage domain with Flathub ID parts (e.g., mozilla.com ↔ org.mozilla.*)
-	3. Special handling for GitHub/GitLab URLs (username matching)
-	4. Known manual mappings as fallback
+	Unrelated projects often share a name, so a package whose pname or attribute
+	matches the last part of the Flathub ID also needs one piece of evidence:
+	1. Same owner: both link to the same website or code hosting account
+	2. Similar description: both use at least MIN_SHARED_WORDS of the same words
+
+	Known mappings override this, or block an app entirely when set to null.
 	"""
 
-	# Git hosting platforms that need special URL handling
-	GIT_PLATFORMS: ClassVar[dict[str, str]] = {
-		"github": "io.github",
-		"gitlab": "io.gitlab",
-		"codeberg": "org.codeberg",
-		"sourceforge": "net.sourceforge",
-		"bitbucket": "io.bitbucket",
+	# Hosts shared by unrelated projects, where the owner is part of the path
+	CODE_HOSTS: ClassVar[dict[str, str]] = {
+		"bitbucket.org": "bitbucket",
+		"codeberg.org": "codeberg",
+		"git.sr.ht": "srht",
+		"github.com": "github",
+		"gitlab.com": "gitlab",
+		"gitlab.freedesktop.org": "freedesktop",
+		"launchpad.net": "launchpad",
+		"sr.ht": "srht",
 	}
 
-	# Special subdomains for git platforms
-	GIT_SUBDOMAINS: ClassVar[dict[tuple[str, str], str]] = {
-		("gitlab", "gnome"): "org.gnome",
-		("gitlab", "freedesktop"): "org.freedesktop",
-		("pages", "srht"): "io.srht",
+	# Hosts shared by unrelated projects, where the owner is the subdomain
+	PAGES_HOSTS: ClassVar[dict[str, str]] = {
+		"codeberg.page": "codeberg",
+		"github.io": "github",
+		"gitlab.io": "gitlab",
+		"itch.io": "itch",
+		"sourceforge.io": "sourceforge",
+		"sourceforge.net": "sourceforge",
 	}
+
+	# Flathub ID prefixes that are followed by an account name
+	ID_HOSTS: ClassVar[dict[str, str]] = {
+		"com.github": "github",
+		"com.gitlab": "gitlab",
+		"io.github": "github",
+		"io.gitlab": "gitlab",
+		"io.sourceforge": "sourceforge",
+		"net.sourceforge": "sourceforge",
+		"org.codeberg": "codeberg",
+		"page.codeberg": "codeberg",
+	}
+
+	MIN_SHARED_WORDS = 2
+
+	# Words that say little about what an application does
+	STOP_WORDS = frozenset(
+		"""
+		and app application based client desktop for free from gnome gtk kde linux open
+		program simple software source that the tool using with written you your
+		""".split()
+	)
 
 	def __init__(self):
 		"""Initialize the correlation engine."""
-		self._known_mappings: dict[str, str] = {}  # flathub_id -> nixpkgs_attr
+		self._known_mappings: dict[str, str | None] = {}  # flathub_id -> nixpkgs_attr, None to block
 
-	def add_known_mapping(self, flathub_id: str, nixpkgs_attr: str):
+	def add_known_mapping(self, flathub_id: str, nixpkgs_attr: str | None):
 		"""Add a known mapping between Flathub ID and nixpkgs attr."""
 		self._known_mappings[flathub_id] = nixpkgs_attr
 
@@ -469,32 +517,20 @@ class CorrelationEngine:
 		matched_flathub_ids: set[str] = set()
 		matched_nix_attrs: set[str] = set()
 
-		# Build indexes for efficient matching
-		pname_to_packages: dict[str, list[NixPackage]] = {}
+		# Index packages by the names an app could match, preferring pname matches
+		packages_by_name: dict[str, list[tuple[NixPackage, str]]] = {}
 		for pkg in nixpkgs_packages.values():
-			pname_lower = pkg.pname.lower()
-			if pname_lower not in pname_to_packages:
-				pname_to_packages[pname_lower] = []
-			pname_to_packages[pname_lower].append(pkg)
+			packages_by_name.setdefault(pkg.pname.lower(), []).append((pkg, "pname"))
+		for pkg in nixpkgs_packages.values():
+			if pkg.attr.lower() != pkg.pname.lower():
+				packages_by_name.setdefault(pkg.attr.lower(), []).append((pkg, "attr"))
 
-		# Strategy 1: Automatic pname + homepage matching
-		for flathub_id, _component in flathub_components.items():
-			# Parse Flathub ID parts
-			flathub_parts = flathub_id.lower().split(".")
-			if len(flathub_parts) < 2:
-				continue
+		# Strategy 1: Automatic matching by name plus evidence
+		for flathub_id, component in flathub_components.items():
+			if self._known_mappings.get(flathub_id, "") is None:
+				continue  # Blocked
 
-			flathub_name = flathub_parts[-1]  # e.g., "firefox" from "org.mozilla.firefox"
-
-			# Try to find matching nixpkgs package
-			match = self._find_best_match(
-				flathub_id,
-				flathub_parts,
-				flathub_name,
-				pname_to_packages,
-				nixpkgs_packages,
-				matched_nix_attrs,
-			)
+			match = self._find_best_match(component, packages_by_name, matched_nix_attrs)
 
 			if match:
 				pkg, confidence, reason = match
@@ -513,7 +549,11 @@ class CorrelationEngine:
 		# Strategy 2: Apply known mappings as overrides
 		# These fix incorrect auto-matches or add missing mappings
 		for flathub_id, nixpkgs_attr in self._known_mappings.items():
-			if flathub_id not in flathub_components or nixpkgs_attr not in nixpkgs_packages:
+			if (
+				nixpkgs_attr is None
+				or flathub_id not in flathub_components
+				or nixpkgs_attr not in nixpkgs_packages
+			):
 				continue
 
 			pkg = nixpkgs_packages[nixpkgs_attr]
@@ -553,11 +593,8 @@ class CorrelationEngine:
 
 	def _find_best_match(
 		self,
-		flathub_id: str,
-		flathub_parts: list[str],
-		flathub_name: str,
-		pname_to_packages: dict[str, list[NixPackage]],
-		nixpkgs_packages: dict[str, NixPackage],
+		component: FlathubComponent,
+		packages_by_name: dict[str, list[tuple[NixPackage, str]]],
 		matched_attrs: set[str],
 	) -> tuple[NixPackage, float, str] | None:
 		"""
@@ -566,122 +603,78 @@ class CorrelationEngine:
 		Returns:
 			Tuple of (NixPackage, confidence, reason) or None
 		"""
-		candidates: list[tuple[NixPackage, float, str]] = []
+		# Some real IDs end in ".desktop" (com.jgraph.drawio.desktop); the name comes before it
+		flathub_parts = component.id.lower().removesuffix(".desktop").split(".")
+		if len(flathub_parts) < 2:
+			return None
 
-		# Check pname matches
-		if flathub_name in pname_to_packages:
-			for pkg in pname_to_packages[flathub_name]:
+		names = [flathub_parts[-1]]
+		if flathub_parts[:2] == ["org", "gnome"]:
+			names.insert(0, f"gnome-{names[0]}")  # e.g. org.gnome.Boxes is gnome-boxes
+
+		candidates: list[tuple[NixPackage, float, str]] = []
+		owners = self._component_owners(component, flathub_parts)
+		for name in names:
+			for pkg, kind in packages_by_name.get(name, []):
 				if pkg.attr in matched_attrs:
 					continue
+				if owners & self._url_owners(pkg.homepage):
+					candidates.append(
+						(pkg, 0.95 if kind == "pname" else 0.9, f"{kind} '{name}' + same owner")
+					)
+				elif self._shared_words(component, pkg) >= self.MIN_SHARED_WORDS:
+					confidence = 0.7 if kind == "pname" else 0.6
+					candidates.append((pkg, confidence, f"{kind} '{name}' + similar description"))
 
-				# Verify with homepage if available
-				homepage_match = self._check_homepage_match(pkg.homepage, flathub_parts)
+		return max(candidates, key=lambda c: c[1], default=None)
 
-				if homepage_match:
-					# Both pname and homepage match - high confidence
-					candidates.append((pkg, 0.95, f"pname '{flathub_name}' + homepage match"))
-				else:
-					# Only pname matches - medium confidence
-					candidates.append((pkg, 0.7, f"pname '{flathub_name}' match"))
+	def _component_owners(self, component: FlathubComponent, flathub_parts: list[str]) -> set[str]:
+		"""Get who owns a Flathub app, from its links and its ID."""
+		owners = self._url_owners(component.project_urls)
+		host = self.ID_HOSTS.get(".".join(flathub_parts[:2]))
+		if host is None:
+			# IDs are reversed domains: org.mozilla.firefox belongs to mozilla.org
+			owners.add(f"{flathub_parts[1]}.{flathub_parts[0]}".replace("_", "-"))
+		elif len(flathub_parts) > 2:
+			# IDs can't contain "-" or start with a digit: io.github._0_don is github.com/0-don
+			owners.add(f"{host}:{flathub_parts[2].replace('_', '-').lstrip('-')}")
+		return owners
 
-		# Also check if attr name matches (sometimes different from pname)
-		for pkg in nixpkgs_packages.values():
-			if pkg.attr in matched_attrs:
+	def _url_owners(self, urls: str | list[str] | None) -> set[str]:
+		"""Get the owners of URLs: a domain, or "host:account" on shared hosts."""
+		owners = set()
+		for url in [urls] if isinstance(urls, str) else urls or []:
+			try:
+				parsed = urlparse(url.lower())
+				host = (parsed.hostname or "").removeprefix("www.")
+			except ValueError:
 				continue
-			if pkg.attr.lower() == flathub_name:
-				homepage_match = self._check_homepage_match(pkg.homepage, flathub_parts)
-				if homepage_match:
-					candidates.append((pkg, 0.9, f"attr '{flathub_name}' + homepage match"))
-				elif pkg.pname.lower() != flathub_name:  # Don't duplicate pname matches
-					candidates.append((pkg, 0.6, f"attr '{flathub_name}' match"))
+			path = [part for part in parsed.path.split("/") if part]
+			ext = tldextract.extract(host)
 
-		# Return best candidate
-		if candidates:
-			candidates.sort(key=lambda x: -x[1])
-			return candidates[0]
+			if host in self.CODE_HOSTS:
+				if path:
+					owners.add(f"{self.CODE_HOSTS[host]}:{path[0].lstrip('~').replace('_', '-')}")
+			elif host == "sourceforge.net":
+				if len(path) > 1:  # /projects/name or /p/name
+					owners.add(f"sourceforge:{path[1]}")
+			elif pages_host := next((h for h in self.PAGES_HOSTS if host.endswith(f".{h}")), None):
+				account = host.removesuffix(f".{pages_host}").split(".")[-1]
+				owners.add(f"{self.PAGES_HOSTS[pages_host]}:{account}")
+			elif ext.domain and ext.suffix:
+				owners.add(f"{ext.domain}.{ext.suffix}")
+		return owners
 
-		return None
+	def _shared_words(self, component: FlathubComponent, pkg: NixPackage) -> int:
+		"""Count the words both descriptions use, other than the application's name."""
+		name = self._words(f"{component.name} {pkg.pname}")
+		flathub_words = self._words(f"{component.summary} {component.description}")
+		return len((flathub_words & self._words(pkg.description)) - name)
 
-	def _check_homepage_match(self, homepage: str, flathub_parts: list[str]) -> bool:
-		"""
-		Check if a homepage URL matches the Flathub ID structure.
-
-		Uses tldextract for proper URL domain parsing.
-
-		Examples:
-		- homepage="https://mozilla.com/firefox" matches org.mozilla.firefox
-		- homepage="https://github.com/alainm23/planify" matches io.github.alainm23.planify
-
-		Args:
-			homepage: Package homepage URL
-			flathub_parts: Flathub ID split by dots (lowercase)
-
-		Returns:
-			True if homepage correlates with Flathub ID
-		"""
-		if not homepage:
-			return False
-
-		try:
-			# Parse URL using tldextract for proper domain handling
-			ext = tldextract.extract(homepage)
-			parsed = urlparse(homepage)
-			path_parts = [p for p in parsed.path.split("/") if p]
-
-			domain = ext.domain.lower()
-			subdomain = ext.subdomain.lower() if ext.subdomain else ""
-
-			# Check for special subdomain combinations (e.g., gitlab.gnome.org)
-			for (sub, dom), flathub_prefix in self.GIT_SUBDOMAINS.items():
-				if subdomain == sub and domain == dom:
-					# For these, check username in path
-					if path_parts and len(flathub_parts) >= 3:
-						username = path_parts[0].lower()
-						expected_prefix = flathub_prefix.split(".")
-						if (
-							flathub_parts[: len(expected_prefix)] == expected_prefix
-							and len(flathub_parts) > len(expected_prefix)
-							and flathub_parts[len(expected_prefix)] == username
-						):
-							return True
-					# Also check just the platform prefix
-					if ".".join(flathub_parts[:2]) == flathub_prefix:
-						return True
-					return False
-
-			# Check for git platform special handling
-			if domain in self.GIT_PLATFORMS:
-				flathub_prefix = self.GIT_PLATFORMS[domain]
-				# For GitHub/GitLab, check username in path
-				# e.g., github.com/alainm23/planify -> io.github.alainm23.planify
-				if path_parts and len(flathub_parts) >= 3:
-					username = path_parts[0].lower()
-					expected_prefix = flathub_prefix.split(".")
-					if (
-						flathub_parts[: len(expected_prefix)] == expected_prefix
-						and len(flathub_parts) > len(expected_prefix)
-						and flathub_parts[len(expected_prefix)] == username
-					):
-						return True
-				# Also check just the platform prefix
-				if ".".join(flathub_parts[:2]) == flathub_prefix:
-					return True
-				return False
-
-			# Standard domain matching
-			# Check if domain appears in Flathub ID
-			# e.g., "mozilla" should be in ["org", "mozilla", "firefox"]
-			if domain in flathub_parts[:-1]:  # Don't match the app name itself
-				return True
-
-			# Also check subdomain if present
-			if subdomain and subdomain not in ("www",) and subdomain in flathub_parts[:-1]:
-				return True
-
-			return False
-
-		except Exception:
-			return False
+	def _words(self, text: str) -> set[str]:
+		"""Split text into meaningful words, shortened so that e.g. "player" matches "players"."""
+		words = re.findall(r"[a-z0-9]{3,}", (text or "").lower())
+		return {word[:6] for word in words if word not in self.STOP_WORDS}
 
 	def _parse_flathub_id(self, flathub_id: str) -> dict:
 		"""Parse a Flathub ID into its components."""
@@ -742,7 +735,7 @@ class AppStreamGenerator:
 		root.set("version", "0.16")
 		root.set("origin", "nixpkgs")
 
-		icon_count = 0
+		included: list[FlathubComponent] = []
 
 		for mapping in mappings:
 			component = flathub_components.get(mapping.flathub_id)
@@ -761,16 +754,18 @@ class AppStreamGenerator:
 				transformed = self._transform_component(component, mapping, nix_info)
 				comp_elem = ET.fromstring(transformed)
 				root.append(comp_elem)
-
-				# Download icons
-				if download_icons and fetcher:
-					icons = fetcher.download_icon(component, self.output_dir)
-					if icons:
-						icon_count += 1
+				included.append(component)
 
 			except ET.ParseError as e:
 				print(f"Error parsing component {mapping.flathub_id}: {e}", file=sys.stderr)
 				continue
+
+		# Download icons
+		icon_count = 0
+		if download_icons and fetcher:
+			with ThreadPoolExecutor(max_workers=8) as executor:
+				results = executor.map(lambda c: fetcher.download_icon(c, self.output_dir), included)
+				icon_count = sum(1 for icons in results if icons)
 
 		# Write catalog
 		xml_dir = self.output_dir / "swcatalog" / "xml"
@@ -967,7 +962,7 @@ def generate_appstream(
 	# Correlate using intelligent matching
 	print()
 	print("=" * 60)
-	print("Step 3: Correlating packages (pname + homepage matching)")
+	print("Step 3: Correlating packages (name + owner or description)")
 	print("=" * 60)
 	mappings = correlator.correlate(flathub_components, nixpkgs_packages)
 	print(f"Created {len(mappings)} mappings")
@@ -1091,7 +1086,7 @@ def cmd_match(args):
 		print("\n✗ No match found")
 
 		# Show what we tried to match
-		flathub_parts = args.flathub_id.lower().split(".")
+		flathub_parts = args.flathub_id.lower().removesuffix(".desktop").split(".")
 		print(f"\n  Flathub ID parts: {flathub_parts}")
 		print(f"  Looking for pname: {flathub_parts[-1]}")
 
@@ -1129,6 +1124,13 @@ def cmd_correlate(args):
 	print(f"Report written to: {output_path}")
 
 
+# Nested package sets that contain applications. Others (python3Packages, texlivePackages,
+# gnomeExtensions, ...) hold modules whose names often collide with unrelated applications.
+APPLICATION_SETS = frozenset(
+	{"CuboCore", "cinnamon", "gnome", "jetbrains", "kdePackages", "libsForQt5", "mate", "pantheon", "xfce"}
+)
+
+
 def cmd_refresh(args):
 	"""Refresh nixpkgs-apps.json by querying local nixpkgs."""
 	print("Querying local nixpkgs for package metadata...")
@@ -1155,13 +1157,19 @@ def cmd_refresh(args):
 		sys.exit(1)
 
 	raw_packages = json.loads(result.stdout)
+	if not nixpkgs_arg:
+		# Without -f, nix-env prefixes attributes with the channel name (e.g. "nixos.firefox"),
+		# which would defeat the filters below and the known mappings
+		raw_packages = {
+			attr.removeprefix("nixos.").removeprefix("nixpkgs."): data for attr, data in raw_packages.items()
+		}
 	print(f"Found {len(raw_packages)} total packages")
 
 	# Filter to likely GUI applications
 	# Heuristics: has a homepage, not a library (doesn't start with lib),
 	# not a font, not a -unwrapped variant, etc.
 	packages = {}
-	skipped = {"no_pname": 0, "library": 0, "font": 0, "unwrapped": 0, "module": 0}
+	skipped = {"no_pname": 0, "library": 0, "font": 0, "unwrapped": 0, "module": 0, "broken": 0}
 
 	for attr, data in raw_packages.items():
 		meta = data.get("meta", {})
@@ -1183,20 +1191,11 @@ def cmd_refresh(args):
 		if pname_lower.endswith("-unwrapped"):
 			skipped["unwrapped"] += 1
 			continue
-		if attr.startswith("python") and "Packages" in attr:
+		if "." in attr and attr.split(".", 1)[0] not in APPLICATION_SETS:
 			skipped["module"] += 1
 			continue
-		if attr.startswith("perl") and "Packages" in attr:
-			skipped["module"] += 1
-			continue
-		if attr.startswith("haskellPackages."):
-			skipped["module"] += 1
-			continue
-		if attr.startswith("nodePackages."):
-			skipped["module"] += 1
-			continue
-		if attr.startswith("rubyGems."):
-			skipped["module"] += 1
+		if meta.get("broken") or meta.get("unsupported"):
+			skipped["broken"] += 1
 			continue
 
 		# Extract license info

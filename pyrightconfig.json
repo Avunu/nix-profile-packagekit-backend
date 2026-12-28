@@ -1,7 +1,7 @@
 {
   "include": ["."],
   "exclude": ["**/result/**", ".venv"],
-  "pythonVersion": "3.13",
+  "pythonVersion": "3.15",
   "typeCheckingMode": "basic",
   "reportMissingImports": true,
   "reportMissingTypeStubs": false,

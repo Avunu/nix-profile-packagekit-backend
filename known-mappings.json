@@ -1,6 +1,6 @@
 {
   "_comment": "Override mappings for AppStream correlation",
-  "_description": "These mappings override automatic matching when it fails or produces incorrect results. Auto-matching uses pname + homepage correlation, so only add entries here when that doesn't work.",
+  "_description": "These mappings override automatic matching when it fails or produces incorrect results. Auto-matching needs the same name plus the same owner or a similar description, so only add entries here when that doesn't work.",
 
   "_examples": "Examples of when overrides are needed:",
   "_example1": "- Different naming: 'com.obsproject.Studio' -> 'obs-studio' (pname doesn't match)",
@@ -33,13 +33,50 @@
   "org.libreoffice.LibreOffice.base": "libreoffice",
   "org.libreoffice.LibreOffice.math": "libreoffice",
 
-  "org.onlyoffice.desktopeditors": "onlyoffice-bin",
+  "org.onlyoffice.desktopeditors": "onlyoffice-desktopeditors",
   "md.obsidian.Obsidian": "obsidian",
   "com.logseq.Logseq": "logseq",
 
   "org.wezfurlong.wezterm": "wezterm",
+  "dev.zed.Zed": "zed-editor",
+  "org.pwmt.zathura": "zathura",
+  "chat.delta.desktop": "deltachat-desktop",
+  "me.proton.Pass": "proton-pass",
+  "org.freeciv.sdl2": "freeciv_sdl2",
+  "io.github.ciromattia.kcc": "kcc",
 
   "com.valvesoftware.Steam": "steam",
   "net.lutris.Lutris": "lutris",
-  "com.heroicgameslauncher.hgl": "heroic"
+  "com.heroicgameslauncher.hgl": "heroic",
+
+  "app.drey.Biblioteca": "biblioteca",
+  "com.abagames.rRootage": "rrootage",
+  "com.adamcake.Bolt": "bolt-launcher",
+  "com.belmoussaoui.Decoder": "gnome-decoder",
+  "com.github.tenderowl.frog": "gnome-frog",
+  "com.mattermost.Desktop": "mattermost-desktop",
+  "com.mongodb.Compass": "mongodb-compass",
+  "com.moonlight_stream.Moonlight": "moonlight-qt",
+  "com.orama_interactive.Pixelorama": "pixelorama",
+  "com.todoist.Todoist": "todoist-electron",
+  "com.vixalien.sticky": "sticky-notes",
+  "eu.scarpetta.PDFMixTool": "pdfmixtool",
+  "info.beyondallreason.bar": "beyond-all-reason",
+  "io.ente.auth": "ente-auth",
+  "io.github.RodZill4.Material-Maker": "material-maker",
+  "io.github.qtox.qTox": "qtox",
+  "io.httpie.Httpie": "httpie-desktop",
+  "net.sourceforge.fuse_emulator.Fuse": "fuse-emulator",
+  "net.sourceforge.kmidimon": "kmidimon",
+  "org.bleachbit.BleachBit": "bleachbit",
+  "org.lamport.tla.toolbox": "tlaplus-toolbox",
+  "re.sonny.Junction": "junction",
+  "tech.feliciano.pocket-casts": "pocket-casts",
+
+  "_blocked": "Apps whose name and description resemble an unrelated package. null means no match.",
+  "com.cassidyjames.plausible": null,
+  "com.kgurgul.cpuinfo": null,
+  "io.github.anil_e.Codd": null,
+  "io.github.gutopardini.wayshot": null,
+  "org.kde.pix": null
 }

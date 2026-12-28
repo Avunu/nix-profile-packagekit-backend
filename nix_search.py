@@ -15,10 +15,15 @@ https://github.com/diamondburned/nix-search
 """
 
 import json
+import os
 import subprocess
 
 # Default index path (system-wide, built by systemd timer)
 DEFAULT_INDEX_PATH = "/var/cache/nix-search"
+
+
+class NixSearchUnavailableError(Exception):
+	"""The search index could not be queried, so a package's existence is unknown."""
 
 
 class NixSearch:
@@ -85,8 +90,15 @@ class NixSearch:
 			exact: Whether to use exact matching
 
 		Returns:
-			List of raw package dicts from nix-search JSON output
+			List of raw package dicts from nix-search JSON output, empty on failure
 		"""
+		try:
+			return self._query(query, exact)
+		except NixSearchUnavailableError:
+			return []
+
+	def _query(self, query: str, exact: bool = False) -> list[dict]:
+		"""Like _run_search, but raise NixSearchUnavailableError on failure."""
 		cmd = [
 			"nix-search",
 			"--index-path",
@@ -103,20 +115,42 @@ class NixSearch:
 
 		try:
 			result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-
 			if result.returncode != 0:
-				return []
-
-			# Output is a JSON array
+				raise NixSearchUnavailableError(result.stderr)
+			# Output is a JSON array, or null when nothing matches
 			packages = json.loads(result.stdout)
-			if isinstance(packages, list):
-				return packages
-			return []
+		except (OSError, subprocess.SubprocessError, ValueError) as e:
+			raise NixSearchUnavailableError(str(e)) from e
 
-		except subprocess.TimeoutExpired:
-			return []
-		except (json.JSONDecodeError, Exception):
-			return []
+		return packages if isinstance(packages, list) else []
+
+	def lookup_attr(self, attr: str) -> dict | None:
+		"""
+		Look up a package by its exact attribute path (e.g. "kdePackages.kate").
+
+		Returns:
+			Package metadata, or None if the index has no such attribute
+
+		Raises:
+			NixSearchUnavailableError: If the index is missing or cannot be queried
+		"""
+		# Given a missing index, nix-search would start building one
+		if not os.path.isdir(self.index_path):
+			raise NixSearchUnavailableError(f"No index at {self.index_path}")
+
+		return self._match_attr(attr, self._query(self._attr_query(attr), exact=True))
+
+	@staticmethod
+	def _attr_query(attr: str) -> str:
+		"""Get the query for an attribute path: the index only matches its last component."""
+		return attr.rsplit(".", 1)[-1]
+
+	def _match_attr(self, attr: str, packages: list[dict]) -> dict | None:
+		"""Find the package with exactly this attribute path in raw search results."""
+		for pkg in packages:
+			if self._extract_attr(pkg) == attr:
+				return self._parse_package(pkg)
+		return None
 
 	def _extract_attr(self, pkg: dict) -> str:
 		"""
@@ -195,21 +229,17 @@ class NixSearch:
 		if package_name in self._cache:
 			return self._cache[package_name]
 
-		# Search by exact name
-		results = self.search_by_name(package_name, limit=10)
+		# "Exact" results still include partial matches in no useful order,
+		# so check all of them for the attribute path, then for the pname
+		packages = self._run_search(self._attr_query(package_name), exact=True)
+		info = self._match_attr(package_name, packages)
+		if info is None:
+			parsed = (self._parse_package(pkg) for pkg in packages)
+			info = next((p for p in parsed if p["pname"] == package_name), None)
 
-		# Look for exact match
-		if package_name in results:
-			self._cache[package_name] = results[package_name]
-			return results[package_name]
-
-		# Try pname match
-		for _name, info in results.items():
-			if info.get("pname") == package_name:
-				self._cache[package_name] = info
-				return info
-
-		return None
+		if info is not None:
+			self._cache[package_name] = info
+		return info
 
 	def resolve_package(self, package_name: str) -> tuple[str, str] | None:
 		"""

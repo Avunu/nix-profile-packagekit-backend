@@ -32,6 +32,7 @@ import os
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from packagekit.backend import PackageKitBaseBackend, get_package_id, split_package_id
 from packagekit.enums import (
@@ -75,7 +76,7 @@ from packagekit.package import PackagekitPackage
 
 # Import helper modules
 from nix_profile import NixProfile
-from nix_search import NixSearch
+from nix_search import NixSearch, NixSearchUnavailableError
 
 
 class NixLogParser:
@@ -109,7 +110,7 @@ class NixLogParser:
 			elif action == "msg":
 				self._handle_msg(data)
 
-		except (json.JSONDecodeError, KeyError):
+		except json.JSONDecodeError, KeyError:
 			# Not all lines are JSON, skip non-JSON output
 			pass
 
@@ -606,18 +607,32 @@ class PackageKitNixProfileBackend(PackageKitBaseBackend, PackagekitPackage):
 		# Check if package is installed
 		installed = self.profile.get_installed_packages()
 
+		# Look up the rest in the local index (~30ms each), in parallel because
+		# software centers resolve many packages at once
+		available = [name for name in packages if name not in installed]
+		with ThreadPoolExecutor(max_workers=4) as executor:
+			found = dict(zip(available, executor.map(self._lookup_available, available), strict=True))
+
 		for package_name in packages:
 			if package_name in installed:
 				# Package is installed - use efficient method
 				version = installed[package_name]
 				self._emit_installed_package(package_name, version, INFO_INSTALLED)
-			else:
-				# Emit as available immediately. GNOME Software only calls Resolve
-				# for packages it already found in AppStream — it just needs
-				# confirmation the package exists and whether it's installed.
-				# No need to load 22MB of local data or make network calls.
-				package_id = self._pkg_to_package_id(package_name, "")
-				self.package(package_id, INFO_AVAILABLE, "")
+			elif (metadata := found[package_name]) is not None:
+				package_id = self._pkg_to_package_id(package_name, metadata.get("version", ""))
+				self.package(package_id, INFO_AVAILABLE, metadata.get("summary", "")[:100])
+
+	def _lookup_available(self, package_name: str) -> dict | None:
+		"""
+		Look up an uninstalled package, returning None if nixpkgs doesn't have it.
+
+		Without a usable index (e.g. before its first build) we can't tell, so
+		accept the package: rejecting it would hide every app in GNOME Software.
+		"""
+		try:
+			return self.nix_search.lookup_attr(package_name)
+		except NixSearchUnavailableError:
+			return {}
 
 	def search_details(self, filters, values):
 		"""Search package descriptions."""
