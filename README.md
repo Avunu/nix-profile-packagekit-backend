@@ -140,10 +140,11 @@ services.packagekit.backends.nix-profile.appstream.enable = true;
 This project generates AppStream metadata by **intelligently correlating nixpkgs with Flathub** - no package building required!
 
 **Correlation Strategy:**
-1. **pname matching**: nixpkgs `pname` matches the last part of Flathub ID (e.g., `firefox` ↔ `org.mozilla.firefox`)
-2. **Homepage domain matching**: Extract domain from nixpkgs `homepage` and match to Flathub ID (e.g., `mozilla.com` ↔ `org.mozilla.*`)
-3. **Git platform handling**: Special logic for GitHub/GitLab URLs where username is part of Flathub ID (e.g., `github.com/alainm23/planify` ↔ `io.github.alainm23.planify`)
-4. **Known mappings**: Manual fallback for edge cases
+1. **Name**: the package's `pname` or attribute matches the last part of the Flathub ID (e.g., `firefox` ↔ `org.mozilla.firefox`)
+2. **Evidence**: unrelated projects often share a name, so a match also needs one of:
+   - **Same owner**: both link to the same website or code hosting account (e.g., `github.com/alainm23/planify` ↔ `io.github.alainm23.planify`)
+   - **Similar description**: both descriptions share at least two meaningful words
+3. **Known mappings**: manual corrections for everything else
 
 This approach:
 - **Queries nix-search** (ElasticSearch) for package metadata - instant results
@@ -173,9 +174,12 @@ For apps that don't auto-correlate, add manual mappings in `known-mappings.json`
 
 ```json
 {
-  "com.example.MyApp": "my-nixpkgs-attr"
+  "com.example.MyApp": "my-nixpkgs-attr",
+  "com.example.WrongMatch": null
 }
 ```
+
+Use `null` to stop an app from being matched to an unrelated package.
 
 ## Configuration Options
 
