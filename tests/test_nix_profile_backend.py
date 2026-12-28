@@ -429,3 +429,51 @@ class TestGetUpdatesVersionHandling:
 
 		# Verify that an update WAS emitted (because versions differ)
 		mock_backend.package.assert_called_once()
+
+
+class TestResolve:
+	"""Tests for resolving package names."""
+
+	@pytest.fixture
+	def resolve(self):
+		"""Return a function that resolves names and returns the emitted packages."""
+		from nix_profile_backend import PackageKitNixProfileBackend
+
+		def _resolve(names, installed=None, lookup=None):
+			backend = PackageKitNixProfileBackend.__new__(PackageKitNixProfileBackend)
+			backend.profile = mock.MagicMock()
+			backend.profile.get_installed_packages.return_value = installed or {}
+			backend.nix_search = mock.MagicMock()
+			backend.nix_search.lookup_attr.side_effect = lookup
+			with (
+				mock.patch.object(backend, "status"),
+				mock.patch.object(backend, "allow_cancel"),
+				mock.patch.object(backend, "package") as package,
+			):
+				backend.resolve("none", names)
+			return [call.args for call in package.call_args_list]
+
+		return _resolve
+
+	def test_available_and_nonexistent(self, resolve):
+		"""Real packages get their version; nonexistent ones are not emitted."""
+		index = {"hello": {"version": "2.12.3", "summary": "Greeting"}}
+		assert resolve(["nonexistent", "hello"], lookup=index.get) == [
+			("hello;2.12.3;noarch;nixpkgs", "available", "Greeting")
+		]
+
+	def test_installed_skips_index(self, resolve):
+		"""Installed packages are resolved from the profile alone."""
+		lookup = mock.MagicMock()
+		assert resolve(["hello"], installed={"hello": "2.12"}, lookup=lookup) == [
+			("hello;2.12;noarch;nixpkgs", "installed", "")
+		]
+		lookup.assert_not_called()
+
+	def test_unavailable_index_accepts_packages(self, resolve):
+		"""Without an index, packages are still offered."""
+		from nix_search import NixSearchUnavailableError
+
+		assert resolve(["hello"], lookup=NixSearchUnavailableError()) == [
+			("hello;unknown;noarch;nixpkgs", "available", "")
+		]

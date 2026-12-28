@@ -2,7 +2,9 @@
   lib,
   stdenv,
   python3,
+  python315,
   pkg-config,
+  runCommand,
   glib,
   packagekit,
   nix,
@@ -12,8 +14,19 @@
 let
   backendName = "nix-profile";
 
+  python = python315;
+
+  # nixpkgs installs PackageKit's Python module only for its default python3.
+  # It is pure Python, so copy it instead of building a second PackageKit.
+  packagekitPython = python.pkgs.toPythonModule (
+    runCommand "python-packagekit-${packagekit.version}" { } ''
+      mkdir -p $out/${python.sitePackages}/packagekit
+      cp ${packagekit}/${python3.sitePackages}/packagekit/*.py $out/${python.sitePackages}/packagekit/
+    ''
+  );
+
   # Python backend as a proper Python application
-  pythonBackend = python3.pkgs.buildPythonApplication {
+  pythonBackend = python.pkgs.buildPythonApplication {
     pname = "packagekit-backend-nix-profile";
     version = "1.0.0";
     pyproject = true;
@@ -28,11 +41,9 @@ let
         baseName != ".git" && baseName != "result" && baseName != "__pycache__";
     };
 
-    build-system = [ python3.pkgs.setuptools ];
+    build-system = [ python.pkgs.setuptools ];
 
-    dependencies = with python3.pkgs; [
-      (toPythonModule packagekit)
-    ];
+    dependencies = [ packagekitPython ];
 
     makeWrapperArgs = [
       "--prefix"
@@ -88,6 +99,8 @@ stdenv.mkDerivation {
   version = "1.0.0";
 
   dontUnpack = true;
+
+  passthru = { inherit packagekitPython; };
 
   installPhase = ''
     mkdir -p $out/lib/packagekit-backend

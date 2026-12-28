@@ -2,7 +2,7 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
   "version": 1,
-  "serialNumber": "urn:uuid:7fee9972-d976-9d7e-8194-fc12b66729f2",
+  "serialNumber": "urn:uuid:3d7e1d83-8cfa-1576-6e5f-17bee12218a6",
   "metadata": {
     "tools": {
       "components": [
@@ -29,7 +29,7 @@
     },
     "component": {
       "type": "application",
-      "bom-ref": "93mpxkmy4ls9n2fvz98kgibhb1hrqfk6-packagekit-backend-nix-profile-1.0.0",
+      "bom-ref": "8v22mdsr1ly4hwym5xs0mzyv5y5yhg8f-packagekit-backend-nix-profile-1.0.0",
       "name": "packagekit-backend-nix-profile",
       "version": "1.0.0",
       "description": "PackageKit backend for Nix profile management",
@@ -74,6 +74,14 @@
       "version": "5.16.0",
       "scope": "required",
       "purl": "pkg:nix/aws-lc@5.16.0"
+    },
+    {
+      "type": "application",
+      "bom-ref": "19k30g9z87p9j3ys9m8dwg6jpzpbzpk5-python-packagekit-1.4.0",
+      "name": "python-packagekit",
+      "version": "1.4.0",
+      "scope": "required",
+      "purl": "pkg:nix/python-packagekit@1.4.0"
     },
     {
       "type": "application",
@@ -295,15 +303,7 @@
     },
     {
       "type": "application",
-      "bom-ref": "904lmw9sryfdkbpq00mry0bi3f3mp5n0-linux-pam-1.7.4",
-      "name": "linux-pam",
-      "version": "1.7.4",
-      "scope": "required",
-      "purl": "pkg:nix/linux-pam@1.7.4"
-    },
-    {
-      "type": "application",
-      "bom-ref": "93mpxkmy4ls9n2fvz98kgibhb1hrqfk6-packagekit-backend-nix-profile-1.0.0",
+      "bom-ref": "8v22mdsr1ly4hwym5xs0mzyv5y5yhg8f-packagekit-backend-nix-profile-1.0.0",
       "name": "packagekit-backend-nix-profile",
       "version": "1.0.0",
       "description": "PackageKit backend for Nix profile management",
@@ -314,6 +314,14 @@
         }
       ],
       "purl": "pkg:nix/packagekit-backend-nix-profile@1.0.0"
+    },
+    {
+      "type": "application",
+      "bom-ref": "904lmw9sryfdkbpq00mry0bi3f3mp5n0-linux-pam-1.7.4",
+      "name": "linux-pam",
+      "version": "1.7.4",
+      "scope": "required",
+      "purl": "pkg:nix/linux-pam@1.7.4"
     },
     {
       "type": "application",
@@ -1583,6 +1591,14 @@
       "version": "8.24.0",
       "scope": "required",
       "purl": "pkg:nix/curl@8.24.0"
+    },
+    {
+      "type": "application",
+      "bom-ref": "zrkyi8sbqcj61bfqqfij3xab7gsg71zm-python3-3.15.3",
+      "name": "python3",
+      "version": "3.15.3",
+      "scope": "required",
+      "purl": "pkg:nix/python3@3.15.3"
     }
   ],
   "dependencies": [
@@ -1614,6 +1630,9 @@
         "gjb2z7ank9xbraf6q0yqbq17s2dily6s-gcc-16.2.0-lib",
         "q4ncxd1d509cmav0w39vfsavxq85ljrl-glibc-2.44-94"
       ]
+    },
+    {
+      "ref": "19k30g9z87p9j3ys9m8dwg6jpzpbzpk5-python-packagekit-1.4.0"
     },
     {
       "ref": "1gmgl1mfglacqrsamw3zwm1y6bdykcjv-nix-search-7dcd7b9ae3ec59b7a8ee61371157f83e6bd87b89",
@@ -1762,18 +1781,18 @@
       ]
     },
     {
+      "ref": "8v22mdsr1ly4hwym5xs0mzyv5y5yhg8f-packagekit-backend-nix-profile-1.0.0",
+      "dependsOn": [
+        "a1drpxb0dkfiq7d9g3fgmzjiqipb4m3v-packagekit-backend-nix-profile-shim-1.0.0"
+      ]
+    },
+    {
       "ref": "904lmw9sryfdkbpq00mry0bi3f3mp5n0-linux-pam-1.7.4",
       "dependsOn": [
         "0cv2bk6y3m1rk80ynvz54nm2giyrggpp-libxcrypt-4.5.2",
         "11rbn6c32lsiarg22fj306gjndmrd1i9-db-4.8.30",
         "q4ncxd1d509cmav0w39vfsavxq85ljrl-glibc-2.44-94",
         "zmxp6i09zwcmn90qkqlby0xc19gw5ag8-systemd-minimal-libs-262.2"
-      ]
-    },
-    {
-      "ref": "93mpxkmy4ls9n2fvz98kgibhb1hrqfk6-packagekit-backend-nix-profile-1.0.0",
-      "dependsOn": [
-        "a1drpxb0dkfiq7d9g3fgmzjiqipb4m3v-packagekit-backend-nix-profile-shim-1.0.0"
       ]
     },
     {
@@ -2399,6 +2418,27 @@
         "w7i793414bj2017icgkgj5nr19hglfcm-openssl-3.5.10",
         "wadkn8sfj8drp6jjwfidcqsbn3d7h0cz-libpsl-0.23.3",
         "wsg7qb0fdayj0l7w4pr9mwc68f0yvgcx-libidn2-2.3.8"
+      ]
+    },
+    {
+      "ref": "zrkyi8sbqcj61bfqqfij3xab7gsg71zm-python3-3.15.3",
+      "dependsOn": [
+        "47wryr7306wkn94rmhhnfa158h9bjh12-bzip2-1.0.8",
+        "7bw3lwzpnjxczmvqw2kns4rwa9gdgx37-xz-5.8.4",
+        "8pqag725p81b3s3px1mds8nbpgl0b72c-tzdata-2026f",
+        "8rpw9vcsmmpimyxz7q7akna0igqqzmpw-expat-2.11.0",
+        "czs0j02h537xs9rvp794vgf3r2a610bx-mpdecimal-4.0.1",
+        "g3gnyd5756zbvnjwiy52l9hzy8d6sngd-ncurses-6.6",
+        "gjb2z7ank9xbraf6q0yqbq17s2dily6s-gcc-16.2.0-lib",
+        "h2xqdzxm5ka2k1zcv0dplp6r8rlckrfp-readline-8.3p3",
+        "h7gap3aww3525par4qvw337gdffs2hfc-zlib-1.4",
+        "ix4c85mg3dv6l7cxfd11zzhv27fr4bsw-libffi-3.8.3",
+        "nrhwkwqz8r2agr2bl9z0l8zc9nnlnwdj-sqlite-3.54.1",
+        "q4ncxd1d509cmav0w39vfsavxq85ljrl-glibc-2.44-94",
+        "q76h188d5hfmxkqxkavljz0vl482sq7p-bash-5.3p20",
+        "rp2kilq88w0yv7n592rshjkinisn8992-zstd-1.6.0",
+        "w78c2fv149pan09qw9ndif21pwqz0k5i-mailcap-2.1.54",
+        "w7i793414bj2017icgkgj5nr19hglfcm-openssl-3.5.10"
       ]
     }
   ]

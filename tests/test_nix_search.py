@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Unit tests for nix_search module (diamondburned/nix-search with local index)."""
 
+import json
 from unittest import mock
 
-from nix_search import NixSearch
+import pytest
+
+from nix_search import NixSearch, NixSearchUnavailableError
 
 
 class TestNixSearch:
@@ -238,3 +241,56 @@ class TestVersionNormalization:
 		# Version should be normalized (without -wrapped)
 		assert parsed["version"] == "25.8.2.2"
 		assert "-wrapped" not in parsed["version"]
+
+
+class TestLookupAttr:
+	"""Tests for exact attribute lookups."""
+
+	@staticmethod
+	def _result(paths, returncode=0):
+		packages = [{"path": f"nixpkgs#{p}", "name": p.rsplit(".", 1)[-1], "version": "1.0"} for p in paths]
+		return mock.MagicMock(returncode=returncode, stdout=json.dumps(packages or None), stderr="")
+
+	@mock.patch("subprocess.run")
+	def test_nested_attr(self, mock_run, tmp_path):
+		"""Nested attributes are queried by last component and matched in full."""
+		mock_run.return_value = self._result(["kate", "kdePackages.kate"])
+
+		info = NixSearch(str(tmp_path)).lookup_attr("kdePackages.kate")
+		assert info is not None
+		assert info["version"] == "1.0"
+		assert mock_run.call_args[0][0][-1] == "kate"
+
+	@mock.patch("subprocess.run")
+	def test_partial_or_pname_match_is_not_found(self, mock_run, tmp_path):
+		"""Only the exact attribute path counts."""
+		mock_run.return_value = self._result(["hello-go", "haskellPackages.hello"])
+		assert NixSearch(str(tmp_path)).lookup_attr("hello") is None
+
+	@mock.patch("subprocess.run")
+	def test_no_results(self, mock_run, tmp_path):
+		"""nix-search prints null when nothing matches."""
+		mock_run.return_value = self._result([])
+		assert NixSearch(str(tmp_path)).lookup_attr("nonexistent") is None
+
+	@mock.patch("subprocess.run")
+	def test_failure_is_not_reported_as_missing(self, mock_run, tmp_path):
+		"""A failed query must be distinguishable from a missing package."""
+		mock_run.return_value = self._result([], returncode=1)
+		with pytest.raises(NixSearchUnavailableError):
+			NixSearch(str(tmp_path)).lookup_attr("hello")
+
+	@mock.patch("subprocess.run")
+	def test_missing_index_does_not_run_nix_search(self, mock_run, tmp_path):
+		"""nix-search would try to build a missing index, so don't call it."""
+		with pytest.raises(NixSearchUnavailableError):
+			NixSearch(str(tmp_path / "missing")).lookup_attr("hello")
+		mock_run.assert_not_called()
+
+	@mock.patch("subprocess.run")
+	def test_get_package_info_checks_all_results(self, mock_run):
+		"""An exact match ranked below many partial ones is still found."""
+		mock_run.return_value = self._result([f"git-{i}" for i in range(50)] + ["git"])
+		info = NixSearch().get_package_info("git")
+		assert info is not None
+		assert info["pname"] == "git"

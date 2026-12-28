@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "PackageKit backend for Nix profile management"
 readme = "README.md"
 license = "GPL-2.0-or-later"
-requires-python = ">=3.11"
+requires-python = ">=3.15"
 dependencies = []
 
 [project.scripts]
@@ -19,7 +19,7 @@ py-modules = ["nix_profile_backend", "nix_profile", "nix_search"]
 
 [tool.ruff]
 line-length = 110
-target-version = "py311"
+target-version = "py315"
 
 [tool.ruff.lint]
 select = [
@@ -47,5 +47,5 @@ markers = [
 ]
 
 [tool.pyright]
-pythonVersion = "3.11"
+pythonVersion = "3.15"
 typeCheckingMode = "basic"
