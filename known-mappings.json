@@ -33,11 +33,17 @@
   "org.libreoffice.LibreOffice.base": "libreoffice",
   "org.libreoffice.LibreOffice.math": "libreoffice",
 
-  "org.onlyoffice.desktopeditors": "onlyoffice-bin",
+  "org.onlyoffice.desktopeditors": "onlyoffice-desktopeditors",
   "md.obsidian.Obsidian": "obsidian",
   "com.logseq.Logseq": "logseq",
 
   "org.wezfurlong.wezterm": "wezterm",
+  "dev.zed.Zed": "zed-editor",
+  "org.pwmt.zathura": "zathura",
+  "chat.delta.desktop": "deltachat-desktop",
+  "me.proton.Pass": "proton-pass",
+  "org.freeciv.sdl2": "freeciv_sdl2",
+  "io.github.ciromattia.kcc": "kcc",
 
   "com.valvesoftware.Steam": "steam",
   "net.lutris.Lutris": "lutris",

@@ -49,6 +49,7 @@ import subprocess
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -249,10 +250,10 @@ class FlathubFetcher:
 		root = tree.getroot()
 
 		for component in root.findall(".//component"):
-			# Only process desktop applications
-			comp_type = component.get("type", "")
-			if comp_type != "desktop-application":
+			# Only process desktop applications ("desktop" is the legacy name for the type)
+			if component.get("type") not in ("desktop-application", "desktop"):
 				continue
+			component.set("type", "desktop-application")
 
 			# Get component ID
 			id_elem = component.find("id")
@@ -260,9 +261,10 @@ class FlathubFetcher:
 				continue
 
 			comp_id = id_elem.text
-			# Normalize ID (remove .desktop suffix if present)
-			if comp_id.endswith(".desktop"):
-				comp_id = comp_id[:-8]
+			# Normalize ID (remove .desktop suffix if present), unless the suffix is part
+			# of the app's actual ID, as in the bundle "app/org.telegram.desktop/x86_64/stable"
+			if f"/{comp_id}/" not in component.findtext("bundle", ""):
+				comp_id = comp_id.removesuffix(".desktop")
 
 			# Extract metadata
 			name_elem = component.find("name")
@@ -480,7 +482,8 @@ class CorrelationEngine:
 		# Strategy 1: Automatic pname + homepage matching
 		for flathub_id, _component in flathub_components.items():
 			# Parse Flathub ID parts
-			flathub_parts = flathub_id.lower().split(".")
+			# Some real IDs end in ".desktop" (com.jgraph.drawio.desktop); the name comes before it
+			flathub_parts = flathub_id.lower().removesuffix(".desktop").split(".")
 			if len(flathub_parts) < 2:
 				continue
 
@@ -742,7 +745,7 @@ class AppStreamGenerator:
 		root.set("version", "0.16")
 		root.set("origin", "nixpkgs")
 
-		icon_count = 0
+		included: list[FlathubComponent] = []
 
 		for mapping in mappings:
 			component = flathub_components.get(mapping.flathub_id)
@@ -761,16 +764,18 @@ class AppStreamGenerator:
 				transformed = self._transform_component(component, mapping, nix_info)
 				comp_elem = ET.fromstring(transformed)
 				root.append(comp_elem)
-
-				# Download icons
-				if download_icons and fetcher:
-					icons = fetcher.download_icon(component, self.output_dir)
-					if icons:
-						icon_count += 1
+				included.append(component)
 
 			except ET.ParseError as e:
 				print(f"Error parsing component {mapping.flathub_id}: {e}", file=sys.stderr)
 				continue
+
+		# Download icons
+		icon_count = 0
+		if download_icons and fetcher:
+			with ThreadPoolExecutor(max_workers=8) as executor:
+				results = executor.map(lambda c: fetcher.download_icon(c, self.output_dir), included)
+				icon_count = sum(1 for icons in results if icons)
 
 		# Write catalog
 		xml_dir = self.output_dir / "swcatalog" / "xml"
@@ -1091,7 +1096,7 @@ def cmd_match(args):
 		print("\n✗ No match found")
 
 		# Show what we tried to match
-		flathub_parts = args.flathub_id.lower().split(".")
+		flathub_parts = args.flathub_id.lower().removesuffix(".desktop").split(".")
 		print(f"\n  Flathub ID parts: {flathub_parts}")
 		print(f"  Looking for pname: {flathub_parts[-1]}")
 
@@ -1129,6 +1134,13 @@ def cmd_correlate(args):
 	print(f"Report written to: {output_path}")
 
 
+# Nested package sets that contain applications. Others (python3Packages, texlivePackages,
+# gnomeExtensions, ...) hold modules whose names often collide with unrelated applications.
+APPLICATION_SETS = frozenset(
+	{"CuboCore", "cinnamon", "gnome", "jetbrains", "kdePackages", "libsForQt5", "mate", "pantheon", "xfce"}
+)
+
+
 def cmd_refresh(args):
 	"""Refresh nixpkgs-apps.json by querying local nixpkgs."""
 	print("Querying local nixpkgs for package metadata...")
@@ -1155,13 +1167,19 @@ def cmd_refresh(args):
 		sys.exit(1)
 
 	raw_packages = json.loads(result.stdout)
+	if not nixpkgs_arg:
+		# Without -f, nix-env prefixes attributes with the channel name (e.g. "nixos.firefox"),
+		# which would defeat the filters below and the known mappings
+		raw_packages = {
+			attr.removeprefix("nixos.").removeprefix("nixpkgs."): data for attr, data in raw_packages.items()
+		}
 	print(f"Found {len(raw_packages)} total packages")
 
 	# Filter to likely GUI applications
 	# Heuristics: has a homepage, not a library (doesn't start with lib),
 	# not a font, not a -unwrapped variant, etc.
 	packages = {}
-	skipped = {"no_pname": 0, "library": 0, "font": 0, "unwrapped": 0, "module": 0}
+	skipped = {"no_pname": 0, "library": 0, "font": 0, "unwrapped": 0, "module": 0, "broken": 0}
 
 	for attr, data in raw_packages.items():
 		meta = data.get("meta", {})
@@ -1183,20 +1201,11 @@ def cmd_refresh(args):
 		if pname_lower.endswith("-unwrapped"):
 			skipped["unwrapped"] += 1
 			continue
-		if attr.startswith("python") and "Packages" in attr:
+		if "." in attr and attr.split(".", 1)[0] not in APPLICATION_SETS:
 			skipped["module"] += 1
 			continue
-		if attr.startswith("perl") and "Packages" in attr:
-			skipped["module"] += 1
-			continue
-		if attr.startswith("haskellPackages."):
-			skipped["module"] += 1
-			continue
-		if attr.startswith("nodePackages."):
-			skipped["module"] += 1
-			continue
-		if attr.startswith("rubyGems."):
-			skipped["module"] += 1
+		if meta.get("broken") or meta.get("unsupported"):
+			skipped["broken"] += 1
 			continue
 
 		# Extract license info
